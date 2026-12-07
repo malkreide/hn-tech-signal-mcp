@@ -329,6 +329,89 @@ class StummeQuelleTest(unittest.TestCase):
         self.assertIn(f'QUELLE_STUMM = "{clr.UNREACHABLE_MARKER}"', quelle)
 
 
+class IssueTextTest(unittest.TestCase):
+    """Das Issue nennt, was die Tests gesehen haben — woertlich, ohne Deutung.
+
+    Vorher stand dort ein vorformulierter Satz, eine rote Zusicherung heisse oft,
+    die Quelle habe ihr Schema geaendert. In allen vier Issues bis Dezember 2026
+    (#32, #68, #83, #87) lag er daneben. #87 vom 1.12.2026 war ein einmaliger
+    403 von arXiv; das Issue haette es in einer Zeile sagen koennen.
+    """
+
+    URL = "https://github.com/malkreide/hn-tech-signal-mcp/actions/runs/46774100089"
+
+    def _text(self, xml: str | None) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            pfad = Path(tmp) / "live-report.xml"
+            if xml is not None:
+                pfad.write_text(xml, encoding="utf-8")
+            return clr.issue_text(pfad, self.URL)
+
+    def test_die_meldung_steht_woertlich_im_issue(self):
+        text = self._text(
+            suite_mit_fehlschlaegen("Failed: arXiv — [arXiv] Error: Forbidden (HTTP 403).")
+        )
+        self.assertIn(self.URL, text)
+        self.assertIn("- `test_0`: `arXiv — [arXiv] Error: Forbidden (HTTP 403).`", text)
+
+    def test_jeder_gefallene_test_hat_eine_zeile(self):
+        text = self._text(suite_mit_fehlschlaegen("erste", "zweite"))
+        self.assertIn("`test_0`: `erste`", text)
+        self.assertIn("`test_1`: `zweite`", text)
+
+    def test_die_falsche_vermutung_ist_weg(self):
+        """Der Satz, der viermal danebenlag, darf nicht zurueckkommen."""
+        text = self._text(suite_mit_fehlschlaegen("x"))
+        self.assertNotIn("Schema geaendert hat", text)
+        self.assertNotIn("Schema geändert hat", text)
+
+    def test_nur_die_erste_zeile_und_keine_backticks(self):
+        xml = suite_mit_fehlschlaegen("x").replace(
+            '<failure message="x">x</failure>',
+            "<failure>AssertionError: `a` != b\n  weitere Zeile</failure>",
+        )
+        text = self._text(xml)
+        self.assertIn("`test_0`: `AssertionError: 'a' != b`", text)
+        self.assertNotIn("weitere Zeile", text)
+
+    def test_lange_meldungen_werden_gekuerzt(self):
+        text = self._text(suite_mit_fehlschlaegen("y" * 5000))
+        self.assertIn("y" * clr.ISSUE_ZEILE_MAX, text)
+        self.assertNotIn("y" * (clr.ISSUE_ZEILE_MAX + 1), text)
+
+    def test_ein_fehler_ohne_failure_steht_auch_drin(self):
+        xml = suite_mit_fehlschlaegen("x").replace(
+            '<failure message="x">x</failure>', '<error message="ImportError: weg"/>'
+        )
+        self.assertIn("`test_0`: `ImportError: weg`", self._text(xml))
+
+    def test_ohne_bericht_bricht_nichts_ab(self):
+        text = self._text(None)
+        self.assertIn(self.URL, text)
+        self.assertIn("keine einzelnen Fehlschlaege", text)
+
+    def test_ueber_die_kommandozeile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bericht = write(Path(tmp), suite_mit_fehlschlaegen("[arXiv] Error: HTTP 404"))
+            ziel = Path(tmp) / "live-issue.md"
+            clr.main([str(bericht), "--issue-body", str(ziel), "--run-url", self.URL])
+            text = ziel.read_text(encoding="utf-8")
+        self.assertIn("`test_0`: `[arXiv] Error: HTTP 404`", text)
+        self.assertIn(self.URL, text)
+
+    def test_der_workflow_liest_den_text_aus_der_einordnung(self):
+        """Ein Skript, das den Text schreibt, und ein Workflow, der weiter seinen
+        eigenen Satz postet, waeren zusammen wirkungslos."""
+        yml = (
+            Path(__file__).parent.parent / ".github" / "workflows" / "live-sources.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn("--issue-body live-issue.md", yml)
+        self.assertIn('--run-url "$RUN_URL"', yml)
+        self.assertEqual(yml.count("--body-file live-issue.md"), 2, "create UND comment")
+        self.assertNotIn("Schema geändert hat", yml)
+        self.assertNotIn('--body "$body"', yml)
+
+
 def stumme_suite(anzahl: int = 1, tests: int = 12) -> str:
     """Ein Report, dessen Fehlschlaege alle den Stumm-Marker tragen."""
     faelle = "".join(

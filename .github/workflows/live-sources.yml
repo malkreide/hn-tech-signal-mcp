@@ -104,8 +104,10 @@ jobs:
         id: verdict
         env:
           PYTEST_EXIT: ${{ steps.suite.outputs.pytest_exit }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          args=(live-report.xml --state-in live-state.json --state-out live-state.json)
+          args=(live-report.xml --state-in live-state.json --state-out live-state.json
+                --issue-body live-issue.md --run-url "$RUN_URL")
           if [ -n "$PYTEST_EXIT" ]; then
             args+=(--pytest-exit "$PYTEST_EXIT")
           fi
@@ -122,27 +124,25 @@ jobs:
 
       - name: Report a red run as an issue
         # Ein roter geplanter Lauf, den niemand sieht, ist so gut wie kein Lauf.
+        #
+        # Der Text kommt aus der Einordnung (`--issue-body`): die gefallenen
+        # Tests mit der ersten Zeile ihrer Meldung. Vorher stand hier ein
+        # vorformulierter Satz, die Quelle habe vermutlich ihr Schema geaendert
+        # — in allen vier Issues bis Dezember 2026 falsch.
         if: steps.verdict.outputs.state == 'finding' && env.IS_DEFAULT_BRANCH == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
           gh label create live-drift \
             --color B60205 \
             --description "Geplanter Lauf gegen eine externe Quelle ist rot" \
             --force
-          body=$(printf '%s\n' \
-            "Der geplante Live-Lauf ist rot: $RUN_URL" \
-            "" \
-            "Erst die Quelle abfragen, dann einordnen — nicht aus der" \
-            "Fehlermeldung schliessen. Eine rote Zusicherung heisst oft nicht," \
-            "dass Daten fehlen, sondern dass die Quelle ihr Schema geändert hat.")
           existing=$(gh issue list --label live-drift --state open --limit 1 --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
-            gh issue comment "$existing" --body "$body"
+            gh issue comment "$existing" --body-file live-issue.md
           else
-            gh issue create --title "Live-Quellencheck rot" --label live-drift --body "$body"
+            gh issue create --title "Live-Quellencheck rot" --label live-drift --body-file live-issue.md
           fi
 
       - name: Close the drift issue once the sources answer again
