@@ -22,12 +22,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Eine abgewiesene Anfrage hinterlässt ihren Grund im Log.** Bei einem 4xx
+  oder 5xx schreibt `_handle_error` jetzt die ersten 300 Zeichen des
+  Antwortkörpers auf eine Zeile ins Warn-Log. Die Antwort an das Modell bleibt
+  unverändert beim Status. Anlass: arXiv wies den Live-Lauf am 1.12.2026 einmal
+  mit 403 ab, und warum, liess sich danach nicht mehr klären.
 - **`outputSchema` von `github_trending_ai`** führt zwei neue, optionale Felder:
   `incomplete_results` und `note`. Beide stehen nur da, wenn GitHub die Suche
   abgebrochen hat. (#85)
 
 ### Tests
 
+- **Live-Tests scheitern an einer Fehlerzeile mit dieser Zeile.** Bisher lief
+  jede nicht stumme Fehlerzeile (etwa `[arXiv] Error: Forbidden (HTTP 403).`)
+  weiter in `json.loads` und erschien im Bericht nur als `JSONDecodeError`.
+- **Das Drift-Issue nennt die gefallenen Tests wörtlich.** Statt eines
+  vorformulierten Satzes über ein vermutlich geändertes Schema, der in allen
+  vier bisherigen Issues falsch lag, schreibt `classify_live_run.py
+  --issue-body` jeden gefallenen Test mit der ersten Zeile seiner Meldung.
 - **Die GitHub-Suche ist erstmals aufgezeichnet.** Bis Oktober 2026 wies die
   Aufnahmeumgebung den Pfad mit 403 ab, `github_trending_ai` lief nur gegen
   handgeschriebene Stubs. Am 3.11.2026 erreichte die Anfrage GitHub wieder; die

@@ -74,6 +74,16 @@ Aufruf:
     python scripts/classify_live_run.py live-report.xml --not-started "kein Secret"
     python scripts/classify_live_run.py live-report.xml \
         --state-in live-state.json --state-out live-state.json
+    python scripts/classify_live_run.py live-report.xml \
+        --issue-body live-issue.md --run-url https://github.com/.../runs/1
+
+`--issue-body` schreibt den Text fuer das Drift-Issue: die gefallenen Tests mit
+der ersten Zeile ihrer Meldung, woertlich aus dem Bericht. Vorher stand dort ein
+vorformulierter Satz, eine rote Zusicherung heisse oft, die Quelle habe ihr
+Schema geaendert — in allen vier Issues bis Dezember 2026 (#32, #68, #83, #87)
+falsch: ein eigener Abfragefehler, eine Drosselung, eine leere Antwort, ein
+einmaliger 403. Ein Melder, dessen Erklaerung nie stimmt, bringt den Leser
+dazu, sie zu ueberlesen.
 
 Gibt `state`, `reason`, `red`, `streak` und `red_reason` auf stdout aus und
 haengt sie an `$GITHUB_OUTPUT` an, wenn die Variable gesetzt ist. Der Exit-Code
@@ -137,6 +147,61 @@ def _unreachable_failures(suites: list[ET.Element]) -> int:
             if UNREACHABLE_MARKER in haystack:
                 count += 1
     return count
+
+
+# Wie lang eine Meldung im Issue hoechstens wird. Die erste Zeile genuegt zum
+# Einordnen; der Rest steht im verlinkten Lauf.
+ISSUE_ZEILE_MAX = 200
+
+
+def fehlschlaege(report: Path) -> list[tuple[str, str]]:
+    """(Testname, erste Zeile der Meldung) fuer jedes `<failure>` und `<error>`.
+
+    Ein fehlender oder kaputter Bericht ergibt eine leere Liste, keinen Abbruch:
+    Der Issue-Text ist Beiwerk zur Einordnung und darf sie nie verhindern.
+    """
+    try:
+        wurzel = ET.parse(report).getroot()
+    except (OSError, ET.ParseError):
+        return []
+    gefunden: list[tuple[str, str]] = []
+    for fall in wurzel.iter("testcase"):
+        for kind in fall:
+            if kind.tag not in ("failure", "error"):
+                continue
+            text = kind.get("message") or kind.text or ""
+            zeile = next((z.strip() for z in text.splitlines() if z.strip()), "")
+            # `pytest.fail` setzt «Failed: » davor; das traegt nichts.
+            zeile = zeile.removeprefix("Failed: ")
+            gefunden.append((fall.get("name", "?"), zeile[:ISSUE_ZEILE_MAX]))
+    return gefunden
+
+
+def issue_text(report: Path, run_url: str) -> str:
+    """Der Text fuer das Drift-Issue: was die Tests gesehen haben, woertlich.
+
+    Bewusst ohne Deutung. Ob eine Quelle ihr Format geaendert, gedrosselt oder
+    abgewiesen hat, steht in der Meldung oder gar nicht — eine vorformulierte
+    Vermutung lag in jedem bisherigen Issue daneben.
+    """
+    zeilen = [f"Der geplante Live-Lauf ist rot: {run_url}", ""]
+    gefallen = fehlschlaege(report)
+    if gefallen:
+        zeilen.append("Gefallen, woertlich aus dem Testbericht:")
+        zeilen.append("")
+        for name, meldung in gefallen:
+            # Backticks neutralisieren: Sie wuerden das Markdown aufbrechen.
+            sauber = meldung.replace("`", "'") or "(ohne Meldung)"
+            zeilen.append(f"- `{name}`: `{sauber}`")
+    else:
+        zeilen.append("Der Testbericht nennt keine einzelnen Fehlschlaege — siehe Lauf.")
+    zeilen += [
+        "",
+        "Das ist, was die Tests gesehen haben, nicht schon die Ursache. Erst die",
+        "Quelle abfragen, dann einordnen: Ein 403 oder 429 sagt, dass die Quelle",
+        "abgewiesen hat, nicht, dass sich ihr Format geaendert hat.",
+    ]
+    return "\n".join(zeilen) + "\n"
 
 
 def classify(
@@ -333,7 +398,17 @@ def main(argv: list[str] | None = None) -> int:
         default=UNKNOWN_RUNS_UNTIL_RED,
         help=f"Ab wie vielen `unknown`-Laeufen in Folge rot (Vorgabe {UNKNOWN_RUNS_UNTIL_RED}).",
     )
+    ap.add_argument(
+        "--issue-body",
+        type=Path,
+        default=None,
+        help="Wohin der Text fuer das Drift-Issue geschrieben wird.",
+    )
+    ap.add_argument("--run-url", default="", help="Link auf den Lauf, fuer den Issue-Text.")
     args = ap.parse_args(argv)
+
+    if args.issue_body is not None:
+        args.issue_body.write_text(issue_text(args.report, args.run_url), encoding="utf-8")
 
     state, reason = classify(args.report, args.pytest_exit, args.not_started)
 

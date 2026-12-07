@@ -330,6 +330,45 @@ Vier Handgriffe daraus:
   Gegenstück zur 406 vom 27.9.: dort kippte die Kontrolle einen Fehlbefund,
   hier hätte sie einen erzeugt.
 
+**Nachtrag 1./7.12.2026: ein 403 von arXiv.** Lauf #113 war rot mit
+`test_live_arxiv_latest` und `test_live_arxiv_search`: arXiv antwortete auf
+beide Abfragen mit `403 Forbidden`. Alle anderen Quellen waren grün, der Digest
+meldete arXiv als ausgefallen und lief weiter. Der Klassifikator buchte den Lauf
+als `finding` und eröffnete Issue #87; der nächste Lauf war grün und schloss es.
+Am 7.12. lieferten dieselben zwei URLs 200 mit `x-cache: MISS` — also vom
+Ursprungsserver, nicht aus dem Fastly-Cache, und damit eine Kontrolle, die den
+Weg der gescheiterten Anfrage nimmt. Das Format war unverändert.
+
+**Warum arXiv abwies, ist nicht gemessen.** Der Server schrieb bei einem 4xx
+nur den Status ins Log, nicht den Körper — und genau der hätte eine Sperre
+womöglich begründet. Eine IP-Sperre gegen GitHubs geteilte Runner-Adressen
+passt zum Bild, belegt ist sie nicht. Es ist der vierte Abweisungsmodus von
+arXiv nach der langsamen 429, der schnellen 429 und der 406 für alles.
+
+Die Einstufung bleibt: Ein 403 ist ein Befund, denn ein dauerhaft geschlossener
+Endpunkt muss ein Issue aufmachen. Hier hat die Mechanik getan, wofür sie
+gebaut ist — ein roter Lauf, ein Issue, nach einem Tag wieder zu. Eine
+Ausnahme nach einem einzigen Fall wäre die Regel auf Verdacht, vor der der
+Nachtrag vom 29.10. warnt.
+
+Drei Handgriffe daraus:
+
+- **Der Körper einer Abweisung gehört ins Log, nicht ins Modell.**
+  `_handle_error` schreibt jetzt die ersten 300 Zeichen auf eine Zeile ins
+  Warn-Log. Die Antwort an das Modell bleibt beim Status — ein fremder
+  Fehlertext im Werkzeugergebnis liest sich wie eine Anweisung.
+- **Eine Fehlerzeile scheitert mit sich selbst.** `_live_json` fing nur die
+  stummen Fehlerzeilen ab; jede andere lief weiter in `json.loads` und fiel
+  als `JSONDecodeError: Expecting value`. Im Bericht stand so nichts vom 403,
+  die Ursache lag nur im Traceback. Jetzt scheitert der Test mit der Zeile
+  selbst — ohne den Marker, ein 403 bleibt ein Befund.
+- **Ein Issue sagt, was die Tests gesehen haben, nicht was sie vermuten.**
+  Der vorformulierte Satz, eine rote Zusicherung heisse oft, die Quelle habe
+  ihr Schema geändert, lag in allen vier Issues bis hierher daneben (#32 ein
+  eigener Abfragefehler, #68 eine Drosselung, #83 eine leere Antwort, #87 ein
+  einmaliger 403). Den Text schreibt jetzt `classify_live_run.py --issue-body`:
+  jeder gefallene Test mit der ersten Zeile seiner Meldung, wörtlich.
+
 **Dieselbe Falle bei einer Konfigurationsoption: die Vorgabe lesen, bevor man
 einen Schlüssel für wirkungslos hält.** Am 29.8.2026 fielen die
 `labels:`-Zeilen aus den `dependabot.yml` des Portfolios, begründet mit
@@ -596,7 +635,11 @@ Nicht-Lauf hin entwarnt, ist schlimmer als keiner.
 Deshalb liest die Einordnung das JUnit-XML statt des Exit-Codes: Der Exit-Code
 sagt `0` für «alles grün» und für «alles übersprungen» dasselbe, das XML zählt
 Tests, Übersprungene, Fehlschläge und Fehler getrennt. `finding` öffnet oder
-kommentiert, `clear` schliesst, `unknown` lässt den Thread in Ruhe.
+kommentiert, `clear` schliesst, `unknown` lässt den Thread in Ruhe. Den Text
+für das Issue schreibt die Einordnung selbst (`--issue-body`): die gefallenen
+Tests mit der ersten Zeile ihrer Meldung, keine Vermutung über die Ursache.
+`test_der_workflow_liest_den_text_aus_der_einordnung` hält fest, dass der
+Workflow ihn auch postet.
 
 **Rot wird der Job nicht mehr bei jedem `unknown`** (seit 27.9.2026): `finding`
 ist sofort rot, `unknown` erst beim **dritten Lauf in Folge**
@@ -702,10 +745,10 @@ nicht konstant:
 | 27.8.–28.8. | 2 | 16:32–17:27 | 11 h 15–12 h 10 |
 | 29.8.–3.10. | 36 | 09:06–11:42 | 3 h 50–6 h 25 |
 
-Zwei Dinge sind daran brauchbar. **Kein Lauf startete je vor 05:42 UTC** — der
-Zeitplan feuert nie zu früh, nur zu spät. Und seit dem 29.8. liegt das Band
-sechsunddreissig Läufe lang zwischen 09:06 und 11:42; wer einen Lauf im Fenster
-um 05:17 sucht, findet keinen und hält den Zeitplan für ausgefallen.
+Bis zum 3.10. waren daran zwei Dinge brauchbar: Kein Lauf hatte vor 05:42 UTC
+begonnen, und seit dem 29.8. lag das Band sechsunddreissig Läufe lang zwischen
+09:06 und 11:42. Wer einen Lauf im Fenster um 05:17 suchte, fand keinen und
+hielt den Zeitplan für ausgefallen.
 
 **Warum sich das Band verschoben hat, ist nicht gemessen.** An der Datei lag es
 nicht, der Ausdruck ist derselbe; GitHub führt `schedule` als Best-Effort und
@@ -722,6 +765,24 @@ als Aussage über den Zeitplan erfunden. Aufgefallen ist es erst, weil die
 Abfrage auf alle 50 Läufe erweitert wurde, statt die zwölf für den Bestand zu
 nehmen; dieselbe Klasse wie die drei gesperrten Zeitpunkte weiter oben, aus
 denen keine Dauer wird.
+
+**Nachtrag 7.12.2026: «nie zu früh» ist widerlegt, und das Prüfkriterium
+auch.** Hier stand bis dahin, der Zeitplan feuere nie zu früh, nur zu spät.
+Von 113 geplanten Läufen bis zum 6.12. begann genau einer vor 05:17: #114 am
+3.12. um 05:04. Der 2.12. ist der einzige Tag ganz ohne Lauf; #113 begann am
+1.12. um 23:54. Entweder gehört #113 zum Termin vom 2.12. und kam rund fünf
+Stunden zu früh, oder #114 ist der um einen Tag verspätete Lauf vom 2.12.
+GitHub verrät nicht, zu welchem Termin ein Lauf gehört; welche Lesart stimmt,
+ist nicht zu entscheiden.
+
+Damit fällt auch der Satz darüber: Ob der Zeitplan läuft, beantworte, ob für
+einen Tag ein Lauf existiert. Für den 2.12. existiert keiner, und der Zeitplan
+lief trotzdem. Tragfähig bleibt nur der Abstand zwischen zwei Läufen über
+mehrere Tage, nicht der einzelne Kalendertag.
+
+Der widerlegte Satz stammte aus 50 Läufen und war als Gesetz formuliert —
+unmittelbar über dem Absatz, der genau davor warnt. Eine Regel, die eine Datei
+über sich selbst notiert, wirkt nicht von allein auf den nächsten Absatz.
 
 **Fixtures: aufgezeichnet.** `tests/fixtures/` hält 71 echte Antworten;
 Herkunft, Schlüssel, Auswahlregel und SHA-256 stehen je Datei in

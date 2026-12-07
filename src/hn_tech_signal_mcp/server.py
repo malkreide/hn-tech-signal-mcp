@@ -522,12 +522,38 @@ async def _get_text(url: str, params: Optional[dict] = None) -> str:
     return (await _request_with_retry(url, params)).text
 
 
+# Wie viel vom Antwortkoerper einer abgewiesenen Anfrage ins Log geht.
+UPSTREAM_BODY_LOG_CHARS = 300
+
+
+def _koerper_fuers_log(e: Exception) -> str:
+    """Der Anfang des Antwortkoerpers, einzeilig — nur fuers Log, nie fuers Modell.
+
+    Am 1.12.2026 antwortete arXiv dem Runner mit 403, einmal und nie wieder.
+    Das Log nannte den Status und sonst nichts; ob arXiv eine Sperre begruendet
+    hatte, war danach nicht mehr zu klaeren. Die Antwort an das Modell bleibt
+    beim Status (siehe CLAUDE.md, «Ein 4xx ist kein Nein»): Ein fremder
+    Fehlertext im Werkzeugergebnis liest sich wie eine Anweisung. Ins Log
+    gehoert er, gekuerzt und auf eine Zeile gebracht, damit er keine
+    Logzeilen vortaeuschen kann.
+    """
+    if not isinstance(e, httpx.HTTPStatusError):
+        return ""
+    try:
+        text = e.response.text
+    except httpx.ResponseNotRead:
+        return ""
+    return " ".join(text.split())[:UPSTREAM_BODY_LOG_CHARS]
+
+
 def _handle_error(e: Exception, source: str = "") -> str:
+    koerper = _koerper_fuers_log(e)
     logger.warning(
-        "Upstream error from %s: %s: %s",
+        "Upstream error from %s: %s: %s%s",
         source or "unknown",
         type(e).__name__,
         str(e)[:200],
+        f" | body: {koerper}" if koerper else "",
     )
     prefix = f"[{source}] " if source else ""
     # Der Token-Hinweis gilt GitHub und sonst niemandem. Er stand vorher an
